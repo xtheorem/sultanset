@@ -1,0 +1,20 @@
+[build-system]
+requires = ["maturin>=1.12,<2"]
+build-backend = "maturin"
+
+[project]
+name = "sultanset"
+version = "0.2.0"
+requires-python = ">=3.11"
+description = "Exact integer sets with adaptive storage and symbolic rules over 1 to 1024 bits"
+license = "MIT OR Apache-2.0"
+license-files = ["LICENSE", "LICENSE-MIT", "LICENSE-APACHE", "THIRD-PARTY.txt"]
+readme = "README.md"
+
+[project.urls]
+Repository = "https://github.com/xtheorem/sultanset"
+
+[tool.maturin]
+bindings = "pyo3"
+python-source = "python"
+module-name = "sultanset._native"

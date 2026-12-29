@@ -1,0 +1,8 @@
+[package]
+name = "bitmap_width"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+biodivine-lib-bdd = "=0.6.3"

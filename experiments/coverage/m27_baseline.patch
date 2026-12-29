@@ -1,0 +1,833 @@
+--- a/src/adaptive.rs
++++ b/src/adaptive.rs
+@@ -444,39 +444,6 @@
+         }
+     }
+ 
+-    /// [`Self::count_where`] with less work per member of a bitmap.
+-    pub(crate) fn count_ordered(&self, accept: impl FnMut(&[u8]) -> bool) -> usize {
+-        match &*self.repr {
+-            Repr::Masked { data, .. } => data.count_by_word(accept),
+-            _ => self.count_where(accept),
+-        }
+-    }
+-
+-    /// Visit members from `start` on, in increasing order, until `visit`
+-    /// returns false. Returns whether the members ran out first. Only the
+-    /// regional layout allocates per member.
+-    pub(crate) fn visit_from(&self, start: &[u8], mut visit: impl FnMut(&[u8]) -> bool) -> bool {
+-        match &*self.repr {
+-            Repr::Packed { set, .. } => {
+-                let width = self.domain.byte_len();
+-                set.keys.as_bytes()[set.keys.lower_bound(start) * width..]
+-                    .chunks_exact(width)
+-                    .all(visit)
+-            }
+-            Repr::Projected(p) => {
+-                let mut key = vec![0; self.domain.byte_len()];
+-                p.codes()[p.lower_bound_bytes(start) * p.key_bytes()..]
+-                    .chunks_exact(p.key_bytes())
+-                    .all(|code| {
+-                        p.restore_into(code, &mut key);
+-                        visit(&key)
+-                    })
+-            }
+-            Repr::Masked { data, .. } => data.visit_from(start, visit),
+-            Repr::Regional(r) => r.iter(r.rank(start)..self.len()).all(|key| visit(&key)),
+-        }
+-    }
+-
+     // Count members shared with a list, rule or edited set.
+     pub(crate) fn count_common(&self, other: &Set) -> Result<Count, Error> {
+         if self.domain != other.domain {
+--- a/src/adaptive/masked/order.rs
++++ b/src/adaptive/masked/order.rs
+@@ -1,5 +1,5 @@
+ //! Seek in the two disjoint sorted streams without a resident rank index.
+-use super::{Masked, WORDS, load, load_le_u64_partial, store};
++use super::{Masked, WORDS, load, load_le_u64_partial};
+ 
+ fn population(bytes: &[u8]) -> usize {
+     #[cfg(all(feature = "simd", target_arch = "x86_64"))]
+@@ -98,52 +98,6 @@
+ 
+     // A range query needs cursors, not the population of earlier words.
+     pub fn seek(&self, target: &[u8]) -> impl Iterator<Item = Vec<u8>> + '_ {
+-        self.keys_from(target)
+-    }
+-
+-    /// Visit members from `target` on until `visit` returns false. Returns
+-    /// whether the members ran out first.
+-    pub fn visit_from(&self, target: &[u8], mut visit: impl FnMut(&[u8]) -> bool) -> bool {
+-        let mut keys = self.keys_from(target);
+-        while let Some(key) = keys.next_key() {
+-            if !visit(key) {
+-                return false;
+-            }
+-        }
+-        true
+-    }
+-
+-    /// Same count as [`Masked::count`], in the same order. A plain bitmap whose
+-    /// low six coordinates share the last key word scatters once per bitmap
+-    /// word and not once per member.
+-    pub fn count_by_word(&self, mut accept: impl FnMut(&[u8]) -> bool) -> usize {
+-        let Some(step) = self.steps.first().filter(|s| {
+-            self.dense && self.exceptions.is_empty() && s.word == 0 && s.mask.count_ones() >= 6
+-        }) else {
+-            return self.count(accept);
+-        };
+-        let spread: [u64; 64] = std::array::from_fn(|i| step.scatter(i as u64));
+-        let mut buffer = [0; WORDS * 8];
+-        let key = &mut buffer[..self.template.len()];
+-        key.copy_from_slice(&self.template);
+-        let mut hits = 0;
+-        for (i, word) in self.core.chunks(8).enumerate() {
+-            let mut bits = load_le_u64_partial(word);
+-            if bits == 0 {
+-                continue;
+-            }
+-            self.scatter_u64_into(i as u64 * 64, key);
+-            let base = load(key, 0);
+-            while bits != 0 {
+-                store(key, 0, base | spread[bits.trailing_zeros() as usize]);
+-                bits &= bits - 1;
+-                hits += usize::from(accept(key));
+-            }
+-        }
+-        hits
+-    }
+-
+-    fn keys_from(&self, target: &[u8]) -> super::Keys<'_> {
+         let mut keys = self.keys();
+         keys.exceptions = &self.exceptions[self.exceptions_before(target) * target.len()..];
+         let i = self.lower_bound(target);
+--- a/src/coverage.rs
++++ b/src/coverage.rs
+@@ -28,23 +28,14 @@
+ //! ```
+ use crate::{Count, Domain, Operand, query::View};
+ use num_bigint::BigUint;
+-use std::{cmp::Ordering, collections::HashSet, fmt, ops::Bound, ops::RangeBounds, sync::Arc};
++use std::{collections::HashSet, fmt, ops::Bound, ops::RangeBounds, sync::Arc};
+ 
+ mod rule;
+-mod scan;
+ use rule::{Graph, Ranges};
+-use scan::{Checker, Next, Rows};
+ 
+ /// Ranges examined for an inventory that is itself a rule. Finite lists
+ /// need no such limit, since their length bounds the work.
+ const MAX_STEPS: u128 = 1_000_000;
+-
+-/// Members outside the rule passed over one by one before searching the
+-/// inventory for the next required row.
+-const MAX_SKIPS: u32 = 16;
+-
+-/// Most rows searched one by one before trying to merge again.
+-const MAX_PROBES: u32 = 1 << 10;
+ 
+ /// A rejected schema, case, row or coverage query.
+ #[derive(Clone, Debug, Eq, PartialEq)]
+@@ -254,6 +245,11 @@
+             value |= u128::from(key[start - 1]) << (128 - bit);
+         }
+         value & (u128::MAX >> (128 - self.width))
++    }
++
++    /// The field of a key of at most 16 bytes, read as one integer.
++    fn of(&self, key: u128) -> u128 {
++        key >> self.shift & (u128::MAX >> (128 - self.width))
+     }
+ 
+     /// Replace the field in a key.
+@@ -705,13 +701,21 @@
+     pub fn coverage(&self, stock: &impl Operand) -> Result<Coverage, Error> {
+         let stock = Stock::new(self, stock.view())?;
+         let held = stock.cardinality();
++        let slots = &*self.schema.slots;
+         let segments = self.segments;
+-        // A range costs two ranks. A member costs at most one descent.
++        // A range costs two ranks. A member costs one short descent.
+         let covered =
+             if BigUint::from(segments) * stock.range_cost() < held.0 && segments <= MAX_STEPS {
+                 self.by_range(&stock)?
++            } else if stock.1 <= 16 {
++                // Keys of at most 16 bytes are read once instead of once per field.
++                self.by_member(&stock, |key| {
++                    let mut word = [0; 16];
++                    word[16 - key.len()..].copy_from_slice(key);
++                    self.graph.contains_word(slots, u128::from_be_bytes(word))
++                })?
+             } else {
+-                self.by_member(&stock)?
++                self.by_member(&stock, |key| self.graph.contains(slots, key))?
+             };
+         Ok(Coverage {
+             required: self.count.clone(),
+@@ -722,11 +726,13 @@
+     }
+ 
+     /// Test each member of a finite inventory against the rule.
+-    fn by_member(&self, stock: &Stock<'_>) -> Result<BigUint, Error> {
+-        let mut rule = Checker::new(&self.graph, &self.schema.slots, stock.1);
+-        let mut accept = |key: &[u8]| rule.accepts(key);
++    fn by_member(
++        &self,
++        stock: &Stock<'_>,
++        accept: impl Fn(&[u8]) -> bool,
++    ) -> Result<BigUint, Error> {
+         Ok(match stock.0 {
+-            View::Adaptive(s) => s.count_ordered(accept).into(),
++            View::Adaptive(s) => s.count_where(accept).into(),
+             View::Set(s) => match s.packed_keys() {
+                 Ok(keys) => keys.filter(|key| accept(key)).count().into(),
+                 Err(_) if stock.cardinality().0 <= BigUint::from(MAX_STEPS) => {
+@@ -762,9 +768,8 @@
+ 
+     /// Up to `limit` missing rows, in ascending key order.
+     ///
+-    /// Stops once it has enough and needs no count first. Long contiguous
+-    /// runs can be skipped by counting. Repeating patterns may instead
+-    /// visit individual keys while merging with a finite inventory.
++    /// Stops once it has enough and needs no count first. Covered ranges
++    /// are skipped by counting, so a long one is never walked.
+     pub fn first_missing(&self, stock: &impl Operand, limit: usize) -> Result<Vec<Vec<u8>>, Error> {
+         let stock = Stock::new(self, stock.view())?;
+         let mut out = Vec::new();
+@@ -783,93 +788,53 @@
+         };
+         let length = self.schema.domain.length().0;
+         let last = (length != BigUint::ZERO).then(|| Count(length - 1u8).key(stock.1));
+-        // Runs no longer than a range count is worth are checked key by key.
+-        // Only a finite list, whose length bounds the work, may join ranges.
+-        let walk = self.graph.walk(&self.schema.slots, last, finite);
+-        let steps = if finite { u128::MAX } else { MAX_STEPS };
+-        let mut rows = Rows::new(walk, stock.1, stock.range_cost() as u64, steps);
+-        let merge = stock.sorted_list();
+-        let mut exhausted = false;
+-        // After a merge that met too few required rows, search for the next
+-        // ones. Double their number each time, so that an inventory of
+-        // mostly unrelated members costs little more than searching alone.
+-        let (mut probes, mut backoff) = (0, MAX_SKIPS);
+-        let mut next = rows.advance();
+-        loop {
+-            match next {
+-                Next::End => return Ok(out),
+-                Next::Limit => return Err(Error::TooManyRanges),
+-                Next::Key if merge && !exhausted && probes == 0 => {
+-                    // Merge with the members from here on. Stop at a long
+-                    // run, a full page or a stretch of unrelated members.
+-                    let start = rows.key.clone();
+-                    let (mut skips, mut met, mut done) = (0, 0u32, Ok(false));
+-                    exhausted = stock.visit_from(&start, |member| {
+-                        loop {
+-                            match rows.compare(member) {
+-                                Ordering::Less => {
+-                                    skips += 1;
+-                                    return skips <= MAX_SKIPS;
+-                                }
+-                                Ordering::Equal => {
+-                                    skips = 0;
+-                                    met = met.saturating_add(1);
+-                                    next = rows.advance();
+-                                    return matches!(next, Next::Key);
+-                                }
+-                                Ordering::Greater => {
+-                                    done = push(rows.key.clone());
+-                                    if !matches!(done, Ok(false)) {
+-                                        return false;
+-                                    }
+-                                    next = rows.advance();
+-                                    if !matches!(next, Next::Key) {
+-                                        return false;
+-                                    }
+-                                }
+-                            }
+-                        }
+-                    });
+-                    if done? {
++        let mut walk = self.graph.walk(&self.schema.slots, last);
++        // Runs no longer than a range count is worth are probed key by key.
++        let (mut step, body) = (0u128, stock.1.saturating_sub(8));
++        let low = |key: &[u8]| key[body..].iter().fold(0, |n, &b| n << 8 | u64::from(b));
++        let probes = stock.range_cost() as u64;
++        let mut row = vec![0; stock.1];
++        while let Some((lo, hi)) = walk.next() {
++            if !finite && step >= MAX_STEPS {
++                return Err(Error::TooManyRanges);
++            }
++            step += 1;
++            if lo[..body] == hi[..body] && low(hi) - low(lo) < probes {
++                row.copy_from_slice(lo);
++                for _ in low(lo)..=low(hi) {
++                    if !stock.has(&row)? && push(row.clone())? {
+                         return Ok(out);
+                     }
+-                    if met > MAX_SKIPS {
+-                        backoff = MAX_SKIPS;
+-                    } else if skips > MAX_SKIPS {
+-                        probes = backoff;
+-                        backoff = (2 * backoff).min(MAX_PROBES);
++                    // Carry into the next byte. Past the last key this wraps unused.
++                    for byte in row.iter_mut().rev() {
++                        *byte = byte.wrapping_add(1);
++                        if *byte != 0 {
++                            break;
++                        }
+                     }
+                 }
+-                Next::Key => {
+-                    if (exhausted || !stock.has(&rows.key)?) && push(rows.key.clone())? {
+-                        return Ok(out);
+-                    }
+-                    probes = probes.saturating_sub(1);
+-                    next = rows.advance();
++                continue;
++            }
++            let mut at = BigUint::from_bytes_be(lo);
++            let end = BigUint::from_bytes_be(hi) + 1u8;
++            let mut covered = stock.within(&at, &end)?;
++            while at < end {
++                if &end - &at == covered {
++                    break;
+                 }
+-                Next::Run => {
+-                    let mut at = BigUint::from_bytes_be(&rows.key);
+-                    let end = BigUint::from_bytes_be(&rows.hi) + 1u8;
+-                    let mut covered = stock.within(&at, &end)?;
+-                    while at < end {
+-                        if &end - &at == covered {
+-                            break;
+-                        }
+-                        if covered != BigUint::ZERO && stock.contains(&at)? {
+-                            let next = stock.run_end(&at, &end)?;
+-                            covered -= &next - &at;
+-                            at = next;
+-                            continue;
+-                        }
+-                        if push(stock.key(&at))? {
+-                            return Ok(out);
+-                        }
+-                        at += 1u8;
+-                    }
+-                    next = rows.advance();
++                if covered != BigUint::ZERO && stock.contains(&at)? {
++                    let next = stock.run_end(&at, &end)?;
++                    covered -= &next - &at;
++                    at = next;
++                    continue;
+                 }
+-            }
+-        }
++                if push(stock.key(&at))? {
++                    return Ok(out);
++                }
++                at += 1u8;
++            }
++        }
++        Ok(out)
+     }
+ 
+     /// Every missing row, or [`crate::Error::OutputLimit`] if there are
+@@ -916,18 +881,14 @@
+     /// takes two ranks. A rank searches a sorted list but reads up to half
+     /// of a bitmap. Two workloads put the price of a range between 1/275
+     /// and 1/2063 of a member test per retained byte. The low end keeps
+-    /// more rules on the range route. On one workload a range of a list took as
+-    /// long as 180 to 580 tests of consecutive members. The fixed part is well
+-    /// below that, since ranks of a small inventory are cheaper. Members of a rule
+-    /// or regional directory are found by search and keep the old price.
++    /// more rules on the range route, as before this estimate existed.
+     fn range_cost(&self) -> usize {
+         use crate::adaptive::Layout::{Dense, DenseExceptions};
+-        match self.0 {
++        8 + match self.0 {
+             View::Adaptive(s) if matches!(s.layout(), Dense | DenseExceptions) => {
+-                64 + s.retained_bytes() / 2048
+-            }
+-            _ if self.sorted_list() => 64,
+-            _ => 8,
++                s.retained_bytes() / 2048
++            }
++            _ => 0,
+         }
+     }
+ 
+@@ -935,31 +896,6 @@
+         match self.0 {
+             View::Set(s) => s.packed_keys().is_ok(),
+             View::Adaptive(_) => true,
+-        }
+-    }
+-
+-    /// Whether members come in order faster than a search finds each one.
+-    /// A bitmap answers a probe directly.
+-    fn sorted_list(&self) -> bool {
+-        use crate::adaptive::Layout::{MaskedExceptions, MaskedList, Packed, Projected};
+-        match self.0 {
+-            View::Set(_) => self.finite(),
+-            View::Adaptive(s) => matches!(
+-                s.layout(),
+-                Packed | Projected | MaskedList | MaskedExceptions
+-            ),
+-        }
+-    }
+-
+-    /// Visit members of a finite inventory from `start` on, in order, until
+-    /// `visit` returns false. Returns whether the members ran out first.
+-    fn visit_from(&self, start: &[u8], mut visit: impl FnMut(&[u8]) -> bool) -> bool {
+-        match self.0 {
+-            View::Set(s) => {
+-                let from = s.keys.lower_bound(start) * self.1;
+-                s.keys.as_bytes()[from..].chunks_exact(self.1).all(visit)
+-            }
+-            View::Adaptive(s) => s.visit_from(start, &mut visit),
+         }
+     }
+ 
+--- a/src/coverage/rule.rs
++++ b/src/coverage/rule.rs
+@@ -7,9 +7,6 @@
+ /// words that identify live cases are all charged, so this bounds both the
+ /// graph and the table used to build it.
+ const MAX_WORK: usize = 1 << 23;
+-
+-/// Rules on at most this many low bits are also kept as a 64-bit mask.
+-pub(super) const PATTERN: usize = 6;
+ 
+ /// Inclusive, ascending and disjoint. `None` accepts every valid value.
+ pub(super) type Ranges = Option<Vec<(u128, u128)>>;
+@@ -28,8 +25,6 @@
+     full: bool,
+     /// Numeric ranges below this node, before joining across parents.
+     segments: u128,
+-    /// Accepted values of the remaining bits, if at most [`PATTERN`] remain.
+-    mask: u64,
+ }
+ 
+ pub(super) struct Graph {
+@@ -202,7 +197,6 @@
+             count: 1u8.into(),
+             full: true,
+             segments: 1,
+-            mask: 1,
+         }];
+         // `simplify` removed every rejecting state at the last level.
+         let mut names: Vec<Option<usize>> = vec![Some(0); levels.pop().unwrap().len()];
+@@ -241,21 +235,12 @@
+                                     .saturating_mul(child.segments)
+                             });
+                         }
+-                        let mut mask = 0;
+-                        if slot.shift + slot.width <= PATTERN {
+-                            for e in edges {
+-                                for value in e.lo..=e.hi {
+-                                    mask |= nodes[e.child].mask << (value << slot.shift);
+-                                }
+-                            }
+-                        }
+                         let full = count == BigUint::from(1u8) << (slot.shift + slot.width);
+                         nodes.push(Node {
+                             edges: edges.clone(),
+                             count,
+                             full,
+                             segments: if full { 1 } else { segments },
+-                            mask,
+                         });
+                         nodes.len() - 1
+                     }))
+@@ -286,32 +271,6 @@
+         let edges = &self.nodes[node].edges;
+         let i = edges.partition_point(|e| e.hi < value);
+         (&edges[..i], edges.get(i).filter(|e| e.lo <= value))
+-    }
+-
+-    pub fn root(&self) -> Option<usize> {
+-        self.root
+-    }
+-
+-    pub fn full(&self, node: usize) -> bool {
+-        self.nodes[node].full
+-    }
+-
+-    pub fn mask(&self, node: usize) -> u64 {
+-        self.nodes[node].mask
+-    }
+-
+-    /// The widest range around a value that leads to one child, or to none.
+-    pub fn interval(&self, node: usize, value: u128, width: usize) -> (u128, u128, Option<usize>) {
+-        let edges = &self.nodes[node].edges;
+-        let i = edges.partition_point(|e| e.hi < value);
+-        match edges.get(i) {
+-            Some(e) if e.lo <= value => (e.lo, e.hi, Some(e.child)),
+-            next => (
+-                i.checked_sub(1).map_or(0, |i| edges[i].hi + 1),
+-                next.map_or(u128::MAX >> (128 - width), |e| e.lo - 1),
+-                None,
+-            ),
+-        }
+     }
+ 
+     pub fn contains(&self, slots: &[Slot], key: &[u8]) -> bool {
+@@ -323,6 +282,23 @@
+                 return true;
+             }
+             match self.step(node, slot.read(key)).1 {
++                Some(e) => node = e.child,
++                None => return false,
++            }
++        }
++        true
++    }
++
++    /// [`Self::contains`] for a key of at most 16 bytes, read as one integer.
++    pub fn contains_word(&self, slots: &[Slot], key: u128) -> bool {
++        let Some(mut node) = self.root else {
++            return false;
++        };
++        for slot in slots {
++            if self.nodes[node].full {
++                return true;
++            }
++            match self.step(node, slot.of(key)).1 {
+                 Some(e) => node = e.child,
+                 None => return false,
+             }
+@@ -465,18 +441,11 @@
+     /// The largest key of the domain, or `None` once nothing remains.
+     last: Option<Vec<u8>>,
+     whole: bool,
+-    /// Join ranges that differ only in a few low bits into one block.
+-    join: bool,
+-    /// The keys `k` of the latest range that the rule accepts are those with
+-    /// bit `k % (1 << shift)` of `mask` set.
+-    pub shift: usize,
+-    pub mask: u64,
+ }
+ 
+ impl Graph {
+     /// `last` is the largest key of the domain, or `None` if it is empty.
+-    /// Without `join`, every key of every range returned is accepted.
+-    pub fn walk<'a>(&'a self, slots: &'a [Slot], last: Option<Vec<u8>>, join: bool) -> Walk<'a> {
++    pub fn walk<'a>(&'a self, slots: &'a [Slot], last: Option<Vec<u8>>) -> Walk<'a> {
+         let bytes = last.as_ref().map_or(0, Vec::len);
+         let whole = self.root.is_some_and(|r| self.nodes[r].full);
+         Walk {
+@@ -492,9 +461,6 @@
+             hi: vec![0; bytes],
+             last,
+             whole,
+-            join,
+-            shift: 0,
+-            mask: 1,
+         }
+     }
+ }
+@@ -515,8 +481,7 @@
+                 self.stack.pop();
+                 continue;
+             };
+-            let child = &self.graph.nodes[e.child];
+-            if !(child.full || self.join && slot.shift <= PATTERN) {
++            if !self.graph.nodes[e.child].full {
+                 let value = top.2.unwrap_or(e.lo);
+                 (top.1, top.2) = if value == e.hi {
+                     (top.1 + 1, None)
+@@ -527,11 +492,6 @@
+                 self.stack.push((e.child, 0, None));
+                 continue;
+             }
+-            (self.shift, self.mask) = if child.full {
+-                (0, 1)
+-            } else {
+-                (slot.shift, child.mask)
+-            };
+             top.1 += 1;
+             slot.write(&mut self.lo, e.lo);
+             slot.fill(&mut self.lo, false);
+--- a/src/coverage/scan.rs
++++ /dev/null
+@@ -1,282 +0,0 @@
+-//! Cursors over a rule for keys that arrive in ascending order.
+-//!
+-//! Both describe the rule as blocks. A block is an interval of keys in which
+-//! the answer depends only on the lowest bits, up to six of them, looked up
+-//! in a 64-bit mask. A pinned flag after a long range is therefore one block
+-//! and not one range per value. Neither cursor allocates per key.
+-use super::{
+-    Slot,
+-    rule::{Graph, PATTERN, Walk},
+-};
+-use std::cmp::Ordering;
+-
+-/// The last eight bytes of a key as an integer, or all of a shorter one.
+-#[inline]
+-fn tail(key: &[u8]) -> u64 {
+-    match key.last_chunk::<8>() {
+-        Some(bytes) => u64::from_be_bytes(*bytes),
+-        None => key.iter().fold(0, |n, &b| n << 8 | u64::from(b)),
+-    }
+-}
+-
+-#[inline]
+-fn set_tail(key: &mut [u8], value: u64) {
+-    let bytes = value.to_be_bytes();
+-    match key.last_chunk_mut::<8>() {
+-        Some(low) => *low = bytes,
+-        None => {
+-            let skip = 8 - key.len();
+-            key.copy_from_slice(&bytes[skip..]);
+-        }
+-    }
+-}
+-
+-/// An interval of tails, counted in steps of `1 << shift`.
+-#[derive(Clone, Copy)]
+-struct Block {
+-    first: u64,
+-    more: u64,
+-    shift: u32,
+-    mask: u64,
+-}
+-
+-impl Block {
+-    fn new(first: u64, last: u64, shift: u32, mask: u64) -> Self {
+-        Self {
+-            first,
+-            more: last - first,
+-            shift,
+-            mask,
+-        }
+-    }
+-
+-    #[inline]
+-    fn holds(&self, tail: u64) -> bool {
+-        (tail >> self.shift).wrapping_sub(self.first) <= self.more
+-    }
+-}
+-
+-/// Tests keys against a rule and remembers the block of the last one. Any
+-/// order gives the right answer. Nearby keys are cheap.
+-pub(super) struct Checker<'a> {
+-    graph: &'a Graph,
+-    slots: &'a [Slot],
+-    /// The bytes above the tail for which the two blocks hold.
+-    head: Vec<u8>,
+-    block: Option<Block>,
+-    /// Keys that reach the same node at a later field.
+-    resume: Option<(Block, usize, usize)>,
+-}
+-
+-impl<'a> Checker<'a> {
+-    pub fn new(graph: &'a Graph, slots: &'a [Slot], bytes: usize) -> Self {
+-        Self {
+-            graph,
+-            slots,
+-            head: vec![0; bytes.saturating_sub(8)],
+-            block: None,
+-            resume: None,
+-        }
+-    }
+-
+-    /// Same answer as [`Graph::contains`].
+-    #[inline]
+-    pub fn accepts(&mut self, key: &[u8]) -> bool {
+-        let low = tail(key);
+-        let block = match self.block {
+-            Some(b)
+-                if b.holds(low)
+-                    && (self.head.is_empty() || key[..self.head.len()] == *self.head) =>
+-            {
+-                b
+-            }
+-            _ => self.locate(key, low),
+-        };
+-        block.mask >> (low & ((1 << block.shift) - 1)) & 1 == 1
+-    }
+-
+-    #[inline(never)]
+-    fn locate(&mut self, key: &[u8], low: u64) -> Block {
+-        let head = &key[..self.head.len()];
+-        if self.block.is_none() || *head != *self.head {
+-            self.head.copy_from_slice(head);
+-            self.resume = None;
+-        }
+-        let (mut level, mut node) = (0, self.graph.root());
+-        match self.resume {
+-            Some((b, l, n)) if b.holds(low) => (level, node) = (l, Some(n)),
+-            _ => self.resume = None,
+-        }
+-        let block = loop {
+-            let Some(at) = node.filter(|&n| !self.graph.full(n)) else {
+-                // The whole rule is empty or accepts everything.
+-                break Block::new(0, u64::MAX, 0, node.is_some().into());
+-            };
+-            let slot = &self.slots[level];
+-            let value = if slot.shift + slot.width <= 64 {
+-                u128::from(low >> slot.shift & (u64::MAX >> (64 - slot.width)))
+-            } else {
+-                slot.read(key)
+-            };
+-            let (lo, hi, child) = self.graph.interval(at, value, slot.width);
+-            let open = child.filter(|&c| !self.graph.full(c));
+-            let (first, last) = slot.tails(low, value, lo, hi);
+-            let Some(child) = open else {
+-                let accepted = child.is_some().into();
+-                if slot.shift >= 64 {
+-                    break Block::new(0, u64::MAX, 0, accepted);
+-                }
+-                let ones = (1u64 << slot.shift) - 1;
+-                break Block::new(first << slot.shift, last << slot.shift | ones, 0, accepted);
+-            };
+-            if slot.shift <= PATTERN {
+-                break Block::new(first, last, slot.shift as u32, self.graph.mask(child));
+-            }
+-            level += 1;
+-            node = Some(child);
+-            if first < last {
+-                let shift = if slot.shift >= 64 { 0 } else { slot.shift };
+-                self.resume = Some((Block::new(first, last, shift as u32, 0), level, child));
+-            }
+-        };
+-        self.block = Some(block);
+-        block
+-    }
+-}
+-
+-impl Slot {
+-    /// Tails, shifted right by the field's shift, of keys that share the
+-    /// other high bits of `low` and hold `lo..=hi` here. `value` is what the
+-    /// key holds now. A field above the tail leaves every tail possible.
+-    fn tails(&self, low: u64, value: u128, lo: u128, hi: u128) -> (u64, u64) {
+-        if self.shift >= 64 {
+-            return (0, u64::MAX);
+-        }
+-        let room = 64 - self.shift;
+-        if self.width < room {
+-            let above = low >> self.shift >> self.width << self.width;
+-            return (above | lo as u64, above | hi as u64);
+-        }
+-        // The field may continue above the tail, where its bits are fixed.
+-        let ones = (1u128 << room) - 1;
+-        let base = value & !ones;
+-        let (lo, hi) = (lo.max(base), hi.min(base | ones));
+-        ((lo & ones) as u64, (hi & ones) as u64)
+-    }
+-}
+-
+-pub(super) enum Next {
+-    /// [`Rows::key`] is the next required row.
+-    Key,
+-    /// Every key from [`Rows::key`] through [`Rows::hi`] is required.
+-    Run,
+-    End,
+-    /// The rule has more ranges than allowed.
+-    Limit,
+-}
+-
+-/// Required rows in ascending order. Runs too long to probe stay whole.
+-pub(super) struct Rows<'a> {
+-    walk: Walk<'a>,
+-    pub key: Vec<u8>,
+-    pub hi: Vec<u8>,
+-    /// Shortest run returned whole.
+-    long: u64,
+-    /// Ranges left to take from the walk.
+-    steps: u128,
+-    /// Tail of the current key, its multiple of `1 << shift` and the last.
+-    low: u64,
+-    base: u64,
+-    end: u64,
+-    /// The key and `hi` agree above the tail.
+-    level: bool,
+-    /// No multiple follows the current one in this block.
+-    last: bool,
+-    /// Low bits still to visit at this multiple.
+-    rest: u64,
+-}
+-
+-impl<'a> Rows<'a> {
+-    pub fn new(walk: Walk<'a>, bytes: usize, long: u64, steps: u128) -> Self {
+-        Self {
+-            walk,
+-            key: vec![0; bytes],
+-            hi: vec![0; bytes],
+-            long,
+-            steps,
+-            low: 0,
+-            base: 0,
+-            end: 0,
+-            level: true,
+-            last: true,
+-            rest: 0,
+-        }
+-    }
+-
+-    fn place(&mut self) {
+-        let shift = self.walk.shift;
+-        self.last = self.level && self.base >> shift == self.end >> shift;
+-        self.rest = self.walk.mask;
+-    }
+-
+-    #[inline]
+-    pub fn advance(&mut self) -> Next {
+-        loop {
+-            if self.rest != 0 {
+-                let low = self.base | u64::from(self.rest.trailing_zeros());
+-                self.rest &= self.rest - 1;
+-                // Only the end of the domain cuts a block short.
+-                if self.last && low > self.end {
+-                    self.rest = 0;
+-                    continue;
+-                }
+-                self.low = low;
+-                set_tail(&mut self.key, low);
+-                return Next::Key;
+-            }
+-            if !self.last {
+-                let (base, carry) = self.base.overflowing_add(1 << self.walk.shift);
+-                self.base = base;
+-                if carry {
+-                    let body = self.key.len() - 8;
+-                    for byte in self.key[..body].iter_mut().rev() {
+-                        *byte = byte.wrapping_add(1);
+-                        if *byte != 0 {
+-                            break;
+-                        }
+-                    }
+-                    self.level = self.key[..body] == self.hi[..body];
+-                }
+-                self.place();
+-                continue;
+-            }
+-            let Some((lo, hi)) = self.walk.next() else {
+-                return Next::End;
+-            };
+-            self.key.copy_from_slice(lo);
+-            self.hi.copy_from_slice(hi);
+-            let Some(left) = self.steps.checked_sub(1) else {
+-                return Next::Limit;
+-            };
+-            self.steps = left;
+-            let body = lo.len().saturating_sub(8);
+-            (self.base, self.end) = (tail(lo), tail(hi));
+-            self.level = lo[..body] == hi[..body];
+-            let run = (self.walk.shift, self.walk.mask) == (0, 1);
+-            if run && !(self.level && self.end - self.base < self.long) {
+-                return Next::Run;
+-            }
+-            self.place();
+-        }
+-    }
+-
+-    /// Order of an inventory member relative to the current key.
+-    #[inline]
+-    pub fn compare(&self, member: &[u8]) -> Ordering {
+-        let low = tail(member).cmp(&self.low);
+-        match member.len().saturating_sub(8) {
+-            0 => low,
+-            body => member[..body].cmp(&self.key[..body]).then(low),
+-        }
+-    }
+-}

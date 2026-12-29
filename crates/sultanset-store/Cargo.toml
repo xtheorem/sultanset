@@ -1,0 +1,32 @@
+[package]
+name = "sultanset-store"
+version = "0.2.0"
+edition = "2024"
+rust-version = "1.89"
+description = "SQLite-backed exact sets with batched edits and streaming differences for SultanSet"
+readme = "README.md"
+repository = "https://github.com/xtheorem/sultanset"
+keywords = ["bitset", "bitmap", "set", "bdd"]
+categories = ["data-structures"]
+exclude = ["/examples/compare.rs", "/examples/parallel.rs"]
+license = "MIT OR Apache-2.0"
+
+[features]
+change-files = []
+snapshots = ["sultanset/snapshots"]
+metrics = []
+parallel = ["dep:rayon-core"]
+
+[[example]]
+name = "parallel"
+required-features = ["metrics", "parallel"]
+
+[dependencies]
+tempfile = "3.27.0"
+rayon-core = { version = "1.13.0", optional = true }
+sultanset = { version = "0.2.0", path = "../sultanset" }
+crc32fast = "1.5.0"
+rusqlite = { version = "0.44.0", default-features = false, features = ["bundled", "cache", "limits"] }
+
+[package.metadata.docs.rs]
+all-features = true

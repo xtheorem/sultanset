@@ -1,0 +1,8 @@
+# CPython provides reflected slots on the extension type. They do not
+# promise support for combining a SultanSet with an arbitrary left operand.
+sultanset.Set.__rand__
+sultanset.Set.__ror__
+sultanset.Set.__rxor__
+sultanset.Set.__rsub__
+# Package export metadata, outside the class API.
+sultanset.__all__

@@ -1,0 +1,20 @@
+* text=auto eol=lf
+mra/**/*.md text eol=lf
+LICENSE* text eol=lf
+RELEASE.md text eol=lf
+bindings/python/THIRD-PARTY.txt text eol=lf
+
+# Preserve the bytes recorded in the original virtual bitmap experiment.
+experiments/virtual-bitmap/src/main.rs text eol=lf
+experiments/virtual-bitmap/Cargo.lock text eol=lf
+experiments/virtual-bitmap/Cargo.toml -text whitespace=cr-at-eol
+
+crates/*/LICENSE* text eol=lf
+bindings/python/LICENSE* text eol=lf
+
+# Blank context lines in unified diffs carry one significant space.
+experiments/coverage/m27_baseline.patch text eol=lf whitespace=-blank-at-eol
+
+# Keep literal bytes stable for the inventory replay scripts.
+experiments/structure/lab_logs.py -text whitespace=cr-at-eol
+experiments/structure/matched.py -text whitespace=cr-at-eol

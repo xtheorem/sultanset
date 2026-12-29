@@ -1,0 +1,69 @@
+name: Rust
+on:
+  push:
+    branches: ['**']
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        crate: [sultanset, sultanset-store]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: crates/${{ matrix.crate }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup update stable --no-self-update
+      - run: cargo +stable fmt --check
+      - run: cargo +stable clippy --locked --all-features --all-targets -- -D warnings
+      - run: cargo +stable doc --lib --locked --no-deps --all-features
+        env:
+          RUSTDOCFLAGS: -D warnings -D missing-docs
+  release-tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        crate: [sultanset, sultanset-store]
+        flags: ['', '--all-features']
+        include:
+          - os: windows-latest
+            crate: sultanset
+            flags: '--all-features --target i686-pc-windows-msvc'
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup update stable --no-self-update
+      - if: contains(matrix.flags, 'i686')
+        run: rustup target add --toolchain stable i686-pc-windows-msvc
+      - run: cargo +stable test --locked --release ${{ matrix.flags }}
+        working-directory: crates/${{ matrix.crate }}
+  minimum:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - { crate: sultanset, rust: 1.88.0 }
+          - { crate: sultanset-store, rust: 1.89.0 }
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install ${{ matrix.rust }} --profile minimal
+      - run: cargo +${{ matrix.rust }} check --locked --manifest-path crates/${{ matrix.crate }}/Cargo.toml --all-targets --all-features
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: rustup update stable --no-self-update
+      - run: cargo +stable fetch --locked --manifest-path crates/sultanset-store/Cargo.toml
+      - run: python -B -m unittest discover -s tools
+      - run: python tools/release.py
+        env:
+          RUSTUP_TOOLCHAIN: stable
