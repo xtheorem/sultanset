@@ -773,3 +773,69 @@ fn dispatched_byte_and_alternating_kernels() {
         }
     }
 }
+
+#[cfg(test)]
+mod scalar_simd_coverage {
+    use super::*;
+
+    #[test]
+    fn portable_vs_direct_scalar_and_isa_report() {
+        let a64: Vec<u64> = (0..135)
+            .map(|i| 0x9E37_79B9_7F4A_7C15u64.wrapping_mul(i + 1))
+            .collect();
+        let b64: Vec<u64> = (0..135)
+            .map(|i| 0xBF58_476D_1CE4_E5B9u64.wrapping_mul(i + 3))
+            .collect();
+        for n in [0usize, 1, 7, 31, 32, 33, 63, 64, 65, 96, 127, 128, 129, 135] {
+            let direct = count_words_direct(&a64[..n], &b64[..n]);
+            assert_eq!(count_words(&a64[..n], &b64[..n]), direct);
+            #[cfg(not(any(target_feature = "popcnt", target_arch = "aarch64")))]
+            assert_eq!(count_words_csa2(&a64[..n], &b64[..n]), direct);
+        }
+
+        let a8: Vec<u8> = (0..1040)
+            .map(|i| ((i * 73 + 17) ^ (i >> 2)) as u8)
+            .collect();
+        let b8: Vec<u8> = (0..1040)
+            .map(|i| ((i * 131 + 29) ^ (i >> 1)) as u8)
+            .collect();
+        for off in [0usize, 1, 3, 7] {
+            for n in [
+                0usize, 1, 7, 8, 9, 31, 32, 64, 255, 256, 511, 512, 513, 520, 1024, 1031,
+            ] {
+                let (x, y) = (&a8[off..off + n], &b8[off..off + n]);
+                assert_eq!(count_bytes_and_portable(x, y), count_bytes_and_direct(x, y));
+                assert_eq!(count_bytes_popcnt_portable(x), count_bytes_popcnt_direct(x));
+            }
+        }
+
+        let (arch, simd) = (std::env::consts::ARCH, cfg!(feature = "simd"));
+        #[cfg(all(feature = "simd", target_arch = "x86_64"))]
+        {
+            let tag = |ok: bool| if ok { "AVAILABLE" } else { "SKIPPED(hardware)" };
+            let (pop, sse, avx) = (
+                is_x86_feature_detected!("popcnt"),
+                is_x86_feature_detected!("sse4.2"),
+                is_x86_feature_detected!("avx2"),
+            );
+            println!(
+                "[simd-diff] runtime-isa: arch={arch} feature_simd={simd} popcnt={} sse4.2={} avx2={} avx2+popcnt={}",
+                tag(pop),
+                tag(sse),
+                tag(avx),
+                tag(avx && pop),
+            );
+        }
+        #[cfg(not(all(feature = "simd", target_arch = "x86_64")))]
+        {
+            let why = if !simd {
+                "feature \"simd\" disabled"
+            } else {
+                "non-x86_64 target"
+            };
+            println!(
+                "[simd-diff] runtime-isa: arch={arch} feature_simd={simd} x86_simd=SKIPPED({why})"
+            );
+        }
+    }
+}

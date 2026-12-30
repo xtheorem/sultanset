@@ -3,6 +3,7 @@ on:
   push:
     branches: ['**']
   pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
@@ -28,7 +29,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: ${{ fromJSON((startsWith(github.ref, 'refs/heads/validation/') || github.event_name == 'workflow_dispatch') && '["ubuntu-latest","windows-latest","macos-15","ubuntu-24.04-arm"]' || '["ubuntu-latest","windows-latest"]') }}
         crate: [sultanset, sultanset-store]
         flags: ['', '--all-features']
         include:
@@ -39,10 +40,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustup update stable --no-self-update
+      - run: rustc +stable -vV
       - if: contains(matrix.flags, 'i686')
         run: rustup target add --toolchain stable i686-pc-windows-msvc
       - run: cargo +stable test --locked --release ${{ matrix.flags }}
         working-directory: crates/${{ matrix.crate }}
+      - name: Report scalar and SIMD coverage
+        if: matrix.crate == 'sultanset' && contains(matrix.flags, '--all-features')
+        working-directory: crates/sultanset
+        shell: bash
+        run: |
+          cargo +stable test --locked --release ${{ matrix.flags }} --lib scalar_simd_coverage -- --nocapture | tee coverage.log
+          grep -E '^test result: ok[.] [1-9][0-9]* passed' coverage.log
   minimum:
     runs-on: ubuntu-latest
     strategy:
@@ -67,3 +76,11 @@ jobs:
       - run: python tools/release.py
         env:
           RUSTUP_TOOLCHAIN: stable
+      - name: Verify the archive checksums
+        run: cd target/dist/*/ && sha256sum --check SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        if: startsWith(github.ref, 'refs/heads/validation/') || github.event_name == 'workflow_dispatch'
+        with:
+          name: sultanset-rust-candidate
+          path: target/dist/
+          if-no-files-found: error

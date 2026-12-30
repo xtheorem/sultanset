@@ -676,3 +676,210 @@ fn words(a: &[u16], b: &[u16]) -> usize {
     let halves = _mm_add_epi32(pairs, _mm_srli_si128::<8>(pairs));
     base + rem_hits + _mm_cvtsi128_si32(_mm_add_epi32(halves, _mm_srli_si128::<4>(halves))) as usize
 }
+
+#[cfg(test)]
+mod scalar_simd_coverage {
+    use super::*;
+    #[cfg(not(any(target_feature = "popcnt", target_arch = "aarch64")))]
+    use crate::prepared32::count_words_csa2;
+    use crate::prepared32::{
+        array, count_bytes_and_direct, count_bytes_and_portable, count_bytes_popcnt_direct,
+        count_bytes_popcnt_portable, count_words, count_words_direct,
+    };
+
+    fn status(name: &str, ok: bool, req: &str) -> String {
+        if ok {
+            format!("{name}=EXECUTED")
+        } else {
+            format!("{name}=SKIPPED(hardware lacks {req})")
+        }
+    }
+
+    #[test]
+    fn u64_and_bytes_kernels_with_tails() {
+        let a64: Vec<u64> = (0..1120)
+            .map(|i: u64| {
+                0x9E37_79B9_7F4A_7C15u64
+                    .wrapping_mul(i + 1)
+                    .rotate_left((i % 63) as u32)
+            })
+            .collect();
+        let b64: Vec<u64> = (0..1120)
+            .map(|i: u64| {
+                0xBF58_476D_1CE4_E5B9u64
+                    .wrapping_mul(i + 3)
+                    .rotate_right((i % 61) as u32)
+            })
+            .collect();
+        let check64 = |x: &[u64], y: &[u64]| {
+            let direct = count_words_direct(x, y);
+            assert_eq!(count_words(x, y), direct);
+            #[cfg(not(any(target_feature = "popcnt", target_arch = "aarch64")))]
+            assert_eq!(count_words_csa2(x, y), direct);
+            assert_eq!(count_large::<false, false>(x, y), direct);
+            assert_eq!(count_large::<true, false>(x, y), direct);
+            assert_eq!(count_large::<true, true>(x, y), direct);
+        };
+        for off in [0usize, 1, 3, 7] {
+            for n in [
+                0usize, 1, 7, 31, 32, 33, 63, 64, 65, 127, 128, 129, 1024, 1093,
+            ] {
+                check64(&a64[off..off + n], &b64[off..off + n]);
+            }
+        }
+        for (na, nb) in [(0, 70), (63, 130), (130, 63), (64, 129), (65, 128)] {
+            check64(&a64[..na], &b64[..nb]);
+        }
+        let ones64 = vec![u64::MAX; 1093];
+        assert_eq!(count_large::<true, true>(&ones64, &ones64), 1093 * 64);
+
+        let a8: Vec<u8> = (0..2100)
+            .map(|i| ((i * 73 + 17) ^ (i >> 2)) as u8)
+            .collect();
+        let b8: Vec<u8> = (0..2100)
+            .map(|i| ((i * 131 + 29) ^ (i >> 1)) as u8)
+            .collect();
+        let check8 = |x: &[u8], y: &[u8]| {
+            let exp_and = count_bytes_and_direct(x, y);
+            assert_eq!(count_bytes_and_portable(x, y), exp_and);
+            assert_eq!(count_bytes_and::<false, false>(x, y), exp_and);
+            assert_eq!(count_bytes_and::<true, false>(x, y), exp_and);
+            assert_eq!(count_bytes_and::<true, true>(x, y), exp_and);
+            let exp_pop = count_bytes_popcnt_direct(x);
+            assert_eq!(count_bytes_popcnt_portable(x), exp_pop);
+            assert_eq!(count_bytes_popcnt::<false, false>(x), exp_pop);
+            assert_eq!(count_bytes_popcnt::<true, false>(x), exp_pop);
+            assert_eq!(count_bytes_popcnt::<true, true>(x), exp_pop);
+        };
+        for off in [0usize, 1, 7, 15, 31] {
+            for n in [
+                0usize, 1, 7, 8, 9, 31, 32, 63, 64, 255, 256, 511, 512, 513, 519, 520, 543, 545,
+                1023, 1024, 1031, 2055,
+            ] {
+                check8(&a8[off..off + n], &b8[off..off + n]);
+            }
+        }
+        for (na, nb) in [(0, 520), (511, 1030), (1030, 511), (512, 519), (513, 1024)] {
+            check8(&a8[..na], &b8[..nb]);
+        }
+        let (mut buf, ones8) = (vec![0u8; 521], vec![0xFFu8; 521]);
+        for idx in [0usize, 7, 8, 31, 32, 255, 256, 511, 512, 519, 520] {
+            for bit in [0u8, 3, 4, 7] {
+                buf[idx] = 1u8 << bit;
+                assert_eq!(count_bytes_and::<true, true>(&buf, &ones8), 1);
+                assert_eq!(count_bytes_popcnt::<true, true>(&buf), 1);
+                buf[idx] = 0;
+            }
+        }
+        let pop = is_x86_feature_detected!("popcnt");
+        let avx_pop = is_x86_feature_detected!("avx2") && pop;
+        println!(
+            "[simd-diff] u64_and+bytes: portable=EXECUTED {} {}",
+            status("popcnt", pop, "popcnt"),
+            status("avx2+popcnt", avx_pop, "avx2+popcnt"),
+        );
+    }
+
+    #[test]
+    fn alternating_three_tier_tails_and_lanes() {
+        let a: Vec<u8> = (0..1200)
+            .map(|i| ((i * 73 + 17) ^ (i >> 2)) as u8)
+            .collect();
+        let b: Vec<u8> = (0..2400)
+            .map(|i| ((i * 131 + 29) ^ (i >> 1)) as u8)
+            .collect();
+        for plen in [
+            0usize, 4, 12, 28, 32, 36, 64, 252, 256, 260, 288, 292, 512, 548, 1052,
+        ] {
+            for off in [0usize, 1, 7, 15, 31] {
+                let (p, s) = (&a[off..off + plen], &b[off..off + 2 * plen]);
+                for parity in [0u32, 1] {
+                    let scalar = alternating_scalar(p, s, parity);
+                    assert_eq!(count_alternating::<false, false>(p, s, parity), scalar);
+                    assert_eq!(count_alternating::<true, false>(p, s, parity), scalar);
+                    assert_eq!(count_alternating::<true, true>(p, s, parity), scalar);
+                }
+            }
+        }
+        // Single-bit lane check across 256B Harley-Seal + 32B AVX2 mid-tail + 4B scalar tail.
+        let (mut p, mut s) = (vec![0u8; 292], vec![0u8; 584]);
+        for bit in (0..256).chain([255 * 8, 256 * 8, 287 * 8, 288 * 8, 291 * 8 + 7]) {
+            p[bit / 8] = 1u8 << (bit % 8);
+            for parity in [0u32, 1] {
+                let target = 2 * bit + parity as usize;
+                s[target / 8] = 1u8 << (target % 8);
+                assert_eq!(count_alternating::<true, true>(&p, &s, parity), 1);
+                assert_eq!(count_alternating::<true, true>(&p, &s, 1 - parity), 0);
+                s[target / 8] = 0;
+            }
+            p[bit / 8] = 0;
+        }
+        let pop = is_x86_feature_detected!("popcnt");
+        let avx_pop = is_x86_feature_detected!("avx2") && pop;
+        println!(
+            "[simd-diff] alternating: portable=EXECUTED {} {}",
+            status("popcnt", pop, "popcnt"),
+            status("avx2+popcnt", avx_pop, "avx2+popcnt"),
+        );
+    }
+
+    #[test]
+    fn u16_array_balanced_and_skewed_with_tails() {
+        let check = |a: &[u16], b: &[u16]| {
+            let exp = array::tail_branchless(a, b);
+            let (s, l) = if a.len() <= b.len() { (a, b) } else { (b, a) };
+            assert_eq!(array::portable(s, l), exp);
+            assert_eq!(array::count(a, b), exp);
+            assert_eq!(array::count(b, a), exp);
+            assert_eq!(balanced(a, b), exp);
+            assert_eq!(balanced(b, a), exp);
+            assert_eq!(skewed(s, l), exp);
+            assert_eq!(skewed(l, s), exp);
+        };
+        // SSE4.2 PCMPISTRM zero-sentinel (8->7 vs 9->8) and 0..8 remainders.
+        for (za, zb) in [(false, false), (true, false), (false, true), (true, true)] {
+            for na in [0usize, 1, 7, 8, 9, 15, 16, 17, 24, 25] {
+                let a: Vec<u16> = (0..na)
+                    .map(|i| if za && i == 0 { 0 } else { (i as u16) * 3 + 1 })
+                    .collect();
+                for nb in [0usize, 1, 7, 8, 9, 15, 16, 17, 24, 25] {
+                    let b: Vec<u16> = (0..nb)
+                        .map(|i| if zb && i == 0 { 0 } else { (i as u16) * 2 + 1 })
+                        .collect();
+                    check(&a, &b);
+                }
+            }
+        }
+        // AVX2 skewed regimes (tail / probe_gallop_16 / gallop_32) and 16/32 remainders.
+        for l_len in [
+            0usize, 1, 15, 16, 17, 31, 32, 33, 47, 48, 49, 63, 64, 65, 95, 96, 97, 127, 128, 129,
+            767, 768, 769,
+        ] {
+            let l: Vec<u16> = (0..l_len).map(|i| (i as u16) * 10).collect();
+            let tb = ((l_len / 16) * 16 * 10) as u16;
+            check(&[], &l);
+            check(&[0], &l);
+            let mut seam = vec![0, 150, 160, 310, 320, tb, tb.saturating_add(10), u16::MAX];
+            seam.sort_unstable();
+            seam.dedup();
+            check(&seam, &l);
+            let long_rem: Vec<u16> = (0..32u16).map(|i| tb.saturating_add(i * 3)).collect();
+            check(&long_rem, &l);
+            let ratio_s: Vec<u16> = (0..16u16).map(|i| i * 480 + 10).collect();
+            check(&ratio_s, &l);
+        }
+        let full: Vec<u16> = (0..=u16::MAX).collect();
+        let evens: Vec<u16> = (0..=u16::MAX).step_by(2).collect();
+        check(&full, &full);
+        check(&evens, &full);
+        println!(
+            "[simd-diff] u16_array: portable=EXECUTED {} {}",
+            status(
+                "sse4.2(balanced)",
+                is_x86_feature_detected!("sse4.2"),
+                "sse4.2"
+            ),
+            status("avx2(skewed)", is_x86_feature_detected!("avx2"), "avx2"),
+        );
+    }
+}

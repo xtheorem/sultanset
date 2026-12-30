@@ -24,6 +24,10 @@ required-features = ["snapshots"]
 name = "exchange"
 required-features = ["snapshots"]
 
+[[example]]
+name = "snapshot_exchange"
+required-features = ["snapshots"]
+
 [dependencies]
 crc32fast = { version = "1.5.0", optional = true }
 biodivine-lib-bdd = "=0.6.3"

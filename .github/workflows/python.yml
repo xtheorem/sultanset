@@ -6,11 +6,15 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+env:
+  RUSTUP_TOOLCHAIN: stable
 jobs:
   source:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - run: rustup update stable --no-self-update
+      - run: rustc -vV
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
@@ -31,9 +35,12 @@ jobs:
       matrix:
         os: ${{ fromJSON((startsWith(github.ref, 'refs/heads/validation/') || github.event_name == 'workflow_dispatch') && '["ubuntu-24.04","windows-latest","macos-15","ubuntu-24.04-arm"]' || '["ubuntu-24.04","windows-latest"]') }}
         python: ${{ fromJSON((startsWith(github.ref, 'refs/heads/validation/') || github.event_name == 'workflow_dispatch') && '["3.11","3.12","3.13","3.14"]' || '["3.11","3.14"]') }}
+    timeout-minutes: 35
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+      - run: rustup update stable --no-self-update
+      - run: rustc -vV
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
@@ -55,9 +62,57 @@ jobs:
           name: wheel-${{ matrix.os }}-${{ matrix.python }}
           path: target/python-release/*.whl
           if-no-files-found: error
-  verify-release:
+      - name: Write Rust and Python snapshots on each platform
+        if: matrix.python == '3.13'
+        shell: bash
+        run: |
+          python -I -B tools/snapshot_exchange.py write target/outgoing/python
+          cargo run --locked --release --manifest-path crates/sultanset/Cargo.toml --features snapshots --example snapshot_exchange -- write target/outgoing/rust
+      - uses: actions/upload-artifact@v4
+        if: matrix.python == '3.13'
+        with:
+          name: snapshots-${{ matrix.os }}
+          path: target/outgoing/
+          if-no-files-found: error
+  exchange:
     if: startsWith(github.ref, 'refs/heads/validation/') || github.event_name == 'workflow_dispatch'
     needs: wheel
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest, macos-15, ubuntu-24.04-arm]
+    timeout-minutes: 35
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup update stable --no-self-update
+      - run: rustc -vV
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/download-artifact@v4
+        with:
+          name: wheel-${{ matrix.os }}-3.13
+          path: target/wheel
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: snapshots-*
+          path: target/incoming
+      - name: Read all eight writers with both implementations
+        shell: bash
+        run: |
+          python -m pip install --no-index --no-deps target/wheel/*.whl
+          for platform in ubuntu-24.04 windows-latest macos-15 ubuntu-24.04-arm; do
+            for writer in python rust; do
+              dir="target/incoming/snapshots-$platform/$writer"
+              echo "Checking $dir"
+              python -I -B tools/snapshot_exchange.py read "$dir"
+              cargo run --locked --release --manifest-path crates/sultanset/Cargo.toml --features snapshots --example snapshot_exchange -- read "$dir"
+            done
+          done
+  verify-release:
+    if: startsWith(github.ref, 'refs/heads/validation/') || github.event_name == 'workflow_dispatch'
+    needs: exchange
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -66,11 +121,18 @@ jobs:
           python-version: '3.13'
       - uses: actions/download-artifact@v4
         with:
+          name: python-source
+          path: target/candidate/dist
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: wheel-*
           path: target/candidate/dist
           merge-multiple: true
       - run: python -m pip install twine==7.0.0
       - run: python -B tools/check_python_dist.py target/candidate/dist --release-matrix --checksums target/candidate/SHA256SUMS
       - run: python -m twine check --strict target/candidate/dist/*
+      - run: sha256sum --check ../SHA256SUMS
+        working-directory: target/candidate/dist
       - run: git rev-parse HEAD > target/candidate/REVISION
       - uses: actions/upload-artifact@v4
         with:
