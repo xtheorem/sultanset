@@ -9,11 +9,19 @@ of the width and may be zero.
 
 ## Installation
 
-Use CPython 3.11 or newer. To install a published wheel from PyPI
-in a fresh virtual environment, run
+Before 0.2.0 is published, or if no wheel matches your platform,
+[build from the full repository](https://github.com/xtheorem/sultanset/tree/main/bindings/python#build-from-the-full-repository).
+Source builds require CPython 3.11 or newer and Rust.
+
+The 0.2.0 wheel matrix targets CPython 3.11–3.14 on Windows x64,
+macOS ARM64 (Apple silicon) and Linux x86-64 and ARM64 with glibc.
+Check the Linux wheel tag for the minimum glibc version. For example,
+`manylinux_2_34_x86_64` requires glibc 2.34 or newer on x86-64.
+The matrix excludes Intel Macs and musl Linux.
+
+Once 0.2.0 is available on PyPI, install a matching wheel in a fresh
+virtual environment with
 `python -m pip install --only-binary=:all: sultanset==0.2.0`.
-For a checkout or a platform without a wheel, see
-[Build from the full repository](https://github.com/xtheorem/sultanset/tree/main/bindings/python#build-from-the-full-repository).
 
 ## First set
 
