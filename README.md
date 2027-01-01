@@ -241,10 +241,21 @@ assert (~ids).cardinality() == 8
 - [Engineering record](mra/README.md) and [architecture](mra/architecture/ARCH_exact-sets.md)
 - [Evidence and counterexamples](docs/evidence.md)
 
-SultanSet takes its name from the magical tent in
-[the story of Prince Ahmed and Pari Banou](https://www.gutenberg.org/cache/epub/8599/pg8599.html).
+## Why SultanSet?
 
-*Small enough to carry. Large enough to shelter an army.*
+The name grew out of a lifelong love of *One Thousand and One Nights*
+and the wonder of finding something far larger on the inside than it
+looks from the outside.
+
+In [the story of Prince Ahmed and Pari Banou](https://www.gutenberg.org/cache/epub/8599/pg8599.html#id00300),
+the sultan asks his son for a remarkable tent.
+
+*Folded, it fits in the palm of your hand. Unfolded, it makes room for everyone.*
+
+Another inspiration was the ingenuity of mathematicians in the medieval
+Islamic world. [Al-Khwarizmi](https://mathshistory.st-andrews.ac.uk/Biographies/Al-Khwarizmi/)
+wrote about Hindu-Arabic numerals. His name gave us the word *algorithm*,
+and the title of his book on solving equations gave us *algebra*.
 
 ## License
 
