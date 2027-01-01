@@ -2,6 +2,9 @@
 
 ## 0.2.0 · Release candidate
 
+The candidate covers the Rust crates `sultanset` and `sultanset-store`
+and the Python package `sultanset`. Registry publication is pending.
+
 - Build an immutable inventory from unsigned keys up to 1,024 bits wide.
   Inspect the layout offers and their buffer costs. Opt into regional
   search for sets whose structure changes across the address space.
@@ -14,6 +17,9 @@
 - Schedule compaction and reoptimization explicitly. Choose fixed storage
   where capacity and allocation control matter. Review
   [maintenance semantics](docs/guides/evolution.md) before enabling automation.
+- Use the portable kernels on ARM64. On x86-64, the optional Rust
+  `simd` feature checks CPU support at runtime. See the
+  [evaluation guide](docs/evidence.md) for workloads and limits.
 
 ### Upgrade notes
 

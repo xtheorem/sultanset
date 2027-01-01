@@ -7,6 +7,16 @@ The Rust core picks storage on ordinary immutable import. A key must be in
 Widths range from 1 to 1,024 bits. Length defaults to two to the power
 of the width and may be zero.
 
+## Installation
+
+Use CPython 3.11 or newer. To install a published wheel from PyPI
+in a fresh virtual environment, run
+`python -m pip install --only-binary=:all: sultanset==0.2.0`.
+For a checkout or a platform without a wheel, see
+[Build from the full repository](https://github.com/xtheorem/sultanset/tree/main/bindings/python#build-from-the-full-repository).
+
+## First set
+
 ```python
 from sultanset import Set
 

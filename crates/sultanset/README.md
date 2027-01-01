@@ -3,6 +3,11 @@
 Work with exact sets of 1- to 1,024-bit unsigned addresses in memory.
 The default build has no SQLite dependency.
 
+Use Rust 1.88 or newer. For the published crate, add
+`sultanset = "0.2.0"` under `[dependencies]` in your application's
+`Cargo.toml`. For a checkout, see the
+[source instructions](https://github.com/xtheorem/sultanset#start-with-020).
+
 - `AdaptiveSet` holds a finite inventory that you build once and query.
   It accepts keys in any order and picks a compact layout.
 - `Set` holds an editable list or a symbolic rule, with set algebra and

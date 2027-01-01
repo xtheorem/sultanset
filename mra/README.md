@@ -28,6 +28,8 @@ See the [maintenance guide](../docs/guides/evolution.md) and
 
 ## Guides
 
+- [Release checklist](playbooks/PLAYBOOK_release.md) follows a candidate
+  from a clean checkout to independent registry installs.
 - [Architecture](architecture/ARCH_exact-sets.md) explains where the
   logical set ends and representation choices begin.
 - [Changing a representation](playbooks/PLAYBOOK_representation-changes.md)

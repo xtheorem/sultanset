@@ -3,6 +3,7 @@ from pathlib import Path
 import os
 import subprocess
 import tempfile
+import tomllib
 import unittest
 from unittest.mock import patch
 
@@ -10,6 +11,29 @@ import release
 
 
 class ReleaseTest(unittest.TestCase):
+    def test_publication_metadata_agrees(self):
+        def manifest(path):
+            return tomllib.loads((release.ROOT / path).read_text(encoding="utf-8"))
+
+        core = manifest("crates/sultanset/Cargo.toml")["package"]
+        store = manifest("crates/sultanset-store/Cargo.toml")
+        binding = manifest("bindings/python/Cargo.toml")["package"]
+        python = manifest("bindings/python/pyproject.toml")["project"]
+        self.assertEqual(core["name"], "sultanset")
+        self.assertEqual(python["name"], core["name"])
+        self.assertEqual(store["package"]["name"], "sultanset-store")
+        self.assertEqual(store["dependencies"]["sultanset"]["version"], core["version"])
+        self.assertIs(binding["publish"], False)
+        for package in (store["package"], binding, python):
+            self.assertEqual(package["version"], core["version"])
+            self.assertEqual(package["license"], core["license"])
+        self.assertEqual(python["urls"]["Repository"], core["repository"])
+        self.assertEqual(store["package"]["repository"], core["repository"])
+        self.assertEqual(binding["repository"], core["repository"])
+        for name in release.LICENSES:
+            self.assertEqual((release.ROOT / "bindings/python" / name).read_bytes(),
+                             (release.ROOT / name).read_bytes())
+
     def test_release_tag_must_resolve_to_target_commit(self):
         with patch.object(release, "git", return_value=b"abc\n") as git:
             release.check_tag("1.2.3", "abc")

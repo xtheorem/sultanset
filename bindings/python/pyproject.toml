@@ -10,9 +10,19 @@ description = "Exact integer sets with adaptive storage and symbolic rules over 
 license = "MIT OR Apache-2.0"
 license-files = ["LICENSE", "LICENSE-MIT", "LICENSE-APACHE", "THIRD-PARTY.txt"]
 readme = "README.md"
+keywords = ["bitset", "bitmap", "integer sets", "decision diagrams"]
+classifiers = [
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: Implementation :: CPython",
+    "Programming Language :: Rust",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+]
 
 [project.urls]
 Repository = "https://github.com/xtheorem/sultanset"
+Documentation = "https://github.com/xtheorem/sultanset/tree/main/bindings/python"
+Changelog = "https://github.com/xtheorem/sultanset/blob/main/CHANGELOG.md"
+Issues = "https://github.com/xtheorem/sultanset/issues"
 
 [tool.maturin]
 bindings = "pyo3"
