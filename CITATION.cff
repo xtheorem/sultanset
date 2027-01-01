@@ -1,0 +1,21 @@
+cff-version: 1.2.0
+message: "Please cite SultanSet as software and include the version or commit you used."
+type: software
+title: SultanSet
+authors:
+  - family-names: Foust
+    given-names: Adam
+repository-code: "https://github.com/xtheorem/sultanset"
+abstract: >-
+  SultanSet is a Rust library with Python bindings for exact sets of unsigned
+  integers from 1 to 1,024 bits wide. It supports explicit inventories,
+  symbolic rules and exact counts over a declared domain.
+keywords:
+  - integer sets
+  - bitmaps
+  - decision diagrams
+  - Rust
+  - Python
+license:
+  - MIT
+  - Apache-2.0

@@ -1,5 +1,9 @@
 # SultanSet
 
+[![Rust](https://github.com/xtheorem/sultanset/actions/workflows/rust.yml/badge.svg?branch=main)](https://github.com/xtheorem/sultanset/actions/workflows/rust.yml)
+[![Python distributions](https://github.com/xtheorem/sultanset/actions/workflows/python.yml/badge.svg?branch=main)](https://github.com/xtheorem/sultanset/actions/workflows/python.yml)
+[![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](LICENSE)
+
 *How little must we possess to make how much accessible?*
 
 **Compare the IDs you have with a rule too large to list. Get an exact answer.**
@@ -9,8 +13,8 @@ integers **from 1 to 1,024 bits wide**. Keep an IPv6 address, a 256-bit
 identifier or a composite key intact. Count matches, find missing keys
 and retrieve them in order without mapping them to smaller IDs.
 
-**0.2.0 release candidate** · [Try Rust from source](#start-with-020) ·
-[Build Python](bindings/python/README.md#build-from-the-full-repository) ·
+**0.2.0 release candidate** · [Install from source](#start-with-020) ·
+[Python guide](bindings/python/README.md) ·
 [Choosing SultanSet](docs/guides/choosing-sultanset.md) ·
 [Changes](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 
@@ -184,9 +188,14 @@ to get one Boolean per probe, in order.
 
 ## Start with 0.2.0
 
-Registry publication is pending. From a checkout, run the Rust example
-with Rust 1.88 or newer. For Python, use CPython 3.11 or newer with a
-Rust toolchain and a fresh virtual environment.
+Registry publication is pending. To try the candidate today, clone
+[the repository](https://github.com/xtheorem/sultanset) and run the
+commands below from its root.
+
+### Python from a checkout
+
+Use a fresh virtual environment with CPython 3.11–3.14, stable Rust
+and a native linker. The Python package includes the in-memory library.
 
 ```sh
 python -m pip install ./bindings/python
@@ -195,6 +204,9 @@ python -I bindings/python/labs.py
 
 ### Rust from a checkout
 
+The core requires Rust 1.88 or newer. The optional SQLite store needs
+Rust 1.89 or newer and a C compiler.
+
 This example uses consecutive IDs under a shared prefix, so its buffer
 sizes differ from the scattered flags above.
 
@@ -202,7 +214,16 @@ sizes differ from the scattered flags above.
 cargo run --locked --release --manifest-path crates/sultanset/Cargo.toml --example adaptive
 ```
 
-The [source guide](RELEASE.md) shows how to add SultanSet to a project.
+For an application next to the cloned `sultanset` directory, add the
+following to its `Cargo.toml`. Omit the second dependency for memory-only use.
+
+```toml
+[dependencies]
+sultanset = { path = "../sultanset/crates/sultanset" }
+sultanset-store = { path = "../sultanset/crates/sultanset-store" }
+```
+
+The [source ZIP guide](RELEASE.md) covers the separate archive layout.
 For example, the domain below admits just the integers 0 through 9.
 
 ```rust
@@ -240,10 +261,11 @@ assert (~ids).cardinality() == 8
 - [Build and verify release archives](docs/guides/rust.md#build-the-source-and-crate-archives)
 - [Engineering record](mra/README.md) and [architecture](mra/architecture/ARCH_exact-sets.md)
 - [Evidence and counterexamples](docs/evidence.md)
+- [Cite the software](CITATION.cff)
 
 ## Why SultanSet?
 
-The name grew out of a lifelong love of *One Thousand and One Nights*
+The name grew out of an appreciation of *One Thousand and One Nights*
 and the wonder of finding something far larger on the inside than it
 looks from the outside.
 

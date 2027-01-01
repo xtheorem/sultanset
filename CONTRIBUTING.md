@@ -50,6 +50,8 @@ the full matrix. Use the same commit for both. Verify the commit, job
 results and checksums before accepting the candidate archives. Neither
 workflow publishes packages.
 
+- [Release checklist](mra/playbooks/PLAYBOOK_release.md) covers the
+  candidate archives, registry order and clean installation checks.
 - [Rust](.github/workflows/rust.yml) tests both crates with default and
   all features on Windows and Linux x64, plus macOS and Linux ARM64
   in full runs. It also tests the 32-bit Windows core and checks the
