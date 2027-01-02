@@ -13,7 +13,8 @@ integers **from 1 to 1,024 bits wide**. Keep an IPv6 address, a 256-bit
 identifier or a composite key intact. Count matches, find missing keys
 and retrieve them in order without mapping them to smaller IDs.
 
-**0.2.0 release candidate** · [Install from source](#start-with-020) ·
+**[Release 0.2.0](https://github.com/xtheorem/sultanset/releases/tag/v0.2.0)** ·
+[Install](#start-with-020) ·
 [Python guide](bindings/python/README.md) ·
 [Choosing SultanSet](docs/guides/choosing-sultanset.md) ·
 [Changes](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
@@ -188,14 +189,35 @@ to get one Boolean per probe, in order.
 
 ## Start with 0.2.0
 
-Registry publication is pending. To try the candidate today, clone
-[the repository](https://github.com/xtheorem/sultanset) and run the
-commands below from its root.
+### Python
+
+Install the [PyPI wheel](https://pypi.org/project/sultanset/0.2.0/) in a
+fresh virtual environment with CPython 3.11–3.14. See the
+[supported platforms](bindings/python/README.md#installation).
+
+```sh
+python -m pip install --only-binary=:all: sultanset==0.2.0
+```
+
+### Rust
+
+Add the [in-memory library](https://crates.io/crates/sultanset/0.2.0)
+to your project with Rust 1.88 or newer.
+
+```sh
+cargo add sultanset@=0.2.0
+```
+
+For [SQLite storage](https://crates.io/crates/sultanset-store/0.2.0),
+run `cargo add sultanset-store@=0.2.0` with Rust 1.89 or newer and a C
+compiler. Browse the API docs for [the core](https://docs.rs/sultanset/0.2.0/sultanset/)
+and [the store](https://docs.rs/sultanset-store/0.2.0/sultanset_store/).
 
 ### Python from a checkout
 
-Use a fresh virtual environment with CPython 3.11–3.14, stable Rust
-and a native linker. The Python package includes the in-memory library.
+To build the in-memory library from source, run these commands from the
+repository root in a fresh virtual environment with CPython 3.11–3.14,
+stable Rust and a native linker.
 
 ```sh
 python -m pip install ./bindings/python

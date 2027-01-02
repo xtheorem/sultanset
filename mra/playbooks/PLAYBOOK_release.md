@@ -85,6 +85,10 @@ versions and files are already public before retrying.
    Check the version, tag commit, artifact ID and archive SHA-256 in the
    [publish workflow](../../.github/workflows/publish-python.yml) against
    the qualified Python run. Update these together for each new release.
+   Check the repository's Actions permissions before dispatch. If the
+   PyPA action needs an exception, allow only the exact
+   `pypa/gh-action-pypi-publish@<commit>` pinned in the workflow.
+   Remove any temporary exception when the run finishes.
 3. Once both Rust packages are verified, run **Publish Python distributions**
    on `main` with version `0.2.0`. The workflow verifies the pinned archive
    and uploads only the original `dist/` contents. Compare the filenames and

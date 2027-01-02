@@ -2,6 +2,9 @@ cff-version: 1.2.0
 message: "Please cite SultanSet as software and include the version or commit you used."
 type: software
 title: SultanSet
+version: "0.2.0"
+date-released: 2027-01-02
+commit: "556e489fad637bd0af71ed05c020547ac670e3d0"
 authors:
   - family-names: Foust
     given-names: Adam

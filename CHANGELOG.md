@@ -1,9 +1,11 @@
 # SultanSet changes
 
-## 0.2.0 · Release candidate
+## 0.2.0 · 2027-01-02
 
-The candidate covers the Rust crates `sultanset` and `sultanset-store`
-and the Python package `sultanset`. Registry publication is pending.
+The [0.2.0 release](https://github.com/xtheorem/sultanset/releases/tag/v0.2.0)
+includes [sultanset](https://crates.io/crates/sultanset/0.2.0) and
+[sultanset-store](https://crates.io/crates/sultanset-store/0.2.0) on
+crates.io and [sultanset on PyPI](https://pypi.org/project/sultanset/0.2.0/).
 
 - Build an immutable inventory from unsigned keys up to 1,024 bits wide.
   Inspect the layout offers and their buffer costs. Opt into regional
