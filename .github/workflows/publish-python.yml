@@ -1,0 +1,46 @@
+name: Publish Python distributions
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Confirm the qualified version (0.2.0)'
+        required: true
+        type: string
+permissions: {}
+concurrency:
+  group: publish-python
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'xtheorem/sultanset' && github.ref == 'refs/heads/main' && inputs.version == '0.2.0'
+    timeout-minutes: 15
+    runs-on: ubuntu-24.04
+    environment:
+      name: pypi
+      url: https://pypi.org/project/sultanset/0.2.0/
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    steps:
+      # Pin the exact Python candidate reviewed for v0.2.0. Change the
+      # version, artifact, digest and commit together for the next release.
+      - name: Verify the tag and retrieve the qualified artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVISION: 556e489fad637bd0af71ed05c020547ac670e3d0
+          ARTIFACT_ID: '18443022415'
+          SHA256: 269e6cf9c14a50985286fa6fe907ba49f502df472f4edc8f53657de9d97ab57e
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/xtheorem/sultanset/commits/v0.2.0 --jq .sha)" = "$REVISION"
+          gh api "repos/xtheorem/sultanset/actions/artifacts/$ARTIFACT_ID/zip" > candidate.zip
+          echo "$SHA256  candidate.zip" | sha256sum --check -
+          unzip -q candidate.zip -d candidate
+          test "$(cat candidate/REVISION)" = "$REVISION"
+          cd candidate/dist
+          sha256sum --check ../SHA256SUMS
+      - name: Upload verified wheels and source distribution
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: candidate/dist/
