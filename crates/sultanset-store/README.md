@@ -5,11 +5,11 @@ in-memory list. Keys follow SultanSet's fixed-width big-endian encoding
 for widths of 1 through 1,024 bits. The store supports up to `u64::MAX`
 members. Building the bundled SQLite dependency requires a C compiler.
 
-Use Rust 1.89 or newer. Before publication, follow the
-[source instructions](https://github.com/xtheorem/sultanset#start-with-020).
-Once both crates are available on crates.io, add `sultanset = "0.2.0"`
+Use Rust 1.89 or newer. Add `sultanset = "0.2.0"`
 and `sultanset-store = "0.2.0"` under `[dependencies]` in your
 application's `Cargo.toml`. The example also uses `tempfile = "3"`.
+See the [API documentation](https://docs.rs/sultanset-store/0.2.0/sultanset_store/)
+or [build from source](https://github.com/xtheorem/sultanset#rust-from-a-checkout).
 
 ## Create and reopen a store
 
