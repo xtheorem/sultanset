@@ -3,7 +3,7 @@ title: Qualify and publish SultanSet
 type: playbook
 system: sultanset
 status: active
-date: 2027-01-01
+date: 2027-01-02
 description: Check one revision across the Rust and Python packages and verify the public installations.
 ---
 
@@ -79,9 +79,17 @@ versions and files are already public before retrying.
    registry packages and compare their unpacked sources, licenses, READMEs
    and dependency declarations with the qualified versions. Investigate
    unexpected differences before continuing.
-2. Upload only the checked Python `dist/` contents to PyPI. Keep the
-   checksum and revision files outside it. Preserve the original wheels
-   and source distribution through the upload.
+2. Verify that the PyPI trusted publisher for `sultanset` names
+   `xtheorem/sultanset`, workflow `publish-python.yml` and environment
+   `pypi`. Restrict that GitHub environment to the `main` branch.
+   Check the version, tag commit, artifact ID and archive SHA-256 in the
+   [publish workflow](../../.github/workflows/publish-python.yml) against
+   the qualified Python run. Update these together for each new release.
+3. Once both Rust packages are verified, run **Publish Python distributions**
+   on `main` with version `0.2.0`. The workflow verifies the pinned archive
+   and uploads only the original `dist/` contents. Compare the filenames and
+   SHA-256 hashes on PyPI with the candidate's `SHA256SUMS` before testing
+   the public install.
 
 ### Verify public installs
 

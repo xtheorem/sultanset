@@ -45,10 +45,11 @@ experiments and keep unrelated work separate.
 ## Release qualification
 
 Branch pushes and pull requests run the standard checks. A push to a
-`validation/` branch or a manual run of **both** workflows exercises
+`validation/` branch or a manual run of both Rust and Python CI exercises
 the full matrix. Use the same commit for both. Verify the commit, job
 results and checksums before accepting the candidate archives. Neither
-workflow publishes packages.
+CI workflow publishes packages. A separate manual workflow handles
+[publication to PyPI](mra/playbooks/PLAYBOOK_release.md#publish-the-packages).
 
 - [Release checklist](mra/playbooks/PLAYBOOK_release.md) covers the
   candidate archives, registry order and clean installation checks.
